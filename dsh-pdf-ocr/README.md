@@ -24,7 +24,7 @@ Then restart DSH (or open a new session) — the three tools and an agent guidan
 
 | Tool | What it does |
 |---|---|
-| `pdf_info` | Page count, page sizes (pt), document metadata, and the font list with per-font `embedded` flags. |
+| `pdf_info` | Page count, **aggregated** page sizes (identical sizes reported once), document metadata, and a **deduplicated** font list with per-font `embedded` flag and reference count. |
 | `pdf_extract_text` | Extracts text per page; optional `page` and `withPosition` (per-line x/y coordinates + font size). |
 | `pdf_render_page` | Renders one page to a PNG (local file) with configurable `scale`/`outDir`; engine auto-selection. |
 

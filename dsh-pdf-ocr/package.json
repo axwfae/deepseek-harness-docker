@@ -1,7 +1,7 @@
 {
   "name": "dsh-pdf-ocr",
   "description": "DSH PDF 解析插件（Linux/Docker 修补版 fork）：pdf_info / pdf_extract_text / pdf_render_page / pdf_ocr / pdf_ocr_settings。基于 pdfjs-dist + @napi-rs/canvas；未内嵌字体的 PDF 自动切换系统字体渲染；扫描件走外部 OCR，OCR 开关与服务参数可在 DSH 设置界面配置。",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "type": "module",
   "engines": {
     "node": "^22.19.0 || >=24.0.0"

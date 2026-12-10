@@ -1,6 +1,6 @@
 # dsh-pdf-ocr
 
-> [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 PDF 解析工具集 — 提供 `pdf_info` / `pdf_extract_text` / `pdf_render_page` 三个模型可见工具，双引擎架构，未内嵌中文字体的 PDF（如嘉立创 EDA / EasyEDA 导出的原理图）自动切换系统字体渲染。
+> [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 PDF 解析工具集 — 提供 `pdf_info` / `pdf_extract_text` / `pdf_render_page` / `pdf_ocr` / `pdf_ocr_settings` 五个模型可见工具，双引擎渲染，未内嵌中文字体的 PDF（如嘉立创 EDA / EasyEDA 导出的原理图）自动切换系统字体渲染；扫描件可接入外部 OCR 服务。
 
 [English](README.md) | [中文](README.zh.md)
 
@@ -24,11 +24,26 @@ dsh plugin --profile web add link:<路径>
 
 | 工具 | 能力 |
 |---|---|
-| `pdf_info` | 页数、页面尺寸（pt）、文档元数据、字体列表及每项 `embedded` 内嵌标记。 |
+| `pdf_info` | 页数、**聚合后的**页面尺寸（相同尺寸只报一次）、文档元数据、**去重后的**字体列表及每项 `embedded` 内嵌标记与出现次数。 |
 | `pdf_extract_text` | 按页提取文字；可选 `page` 与 `withPosition`（每行 x/y 坐标 + 字号）。 |
 | `pdf_render_page` | 把一页渲染为本地 PNG；`scale`/`outDir` 可配；渲染引擎自动选择。 |
 | `pdf_ocr` | 把页面渲成 PNG 后交给**外部 OCR 服务**识别，用于扫描件/图片型 PDF。 |
 | `pdf_ocr_settings` | 查看 / 设置 / 清空 / 测试 OCR 服务配置（`action=get|set|clear|test`），持久化到配置文件。 |
+
+### `pdf_info` 的输出是聚合过的
+
+上游实现逐页列出尺寸、逐条列出字体，172 页的 IEEE 标准会输出 40KB 以上——其中 172 行
+是完全相同的 `612 x 735 pt`，2038 条字体记录实际只对应 45 个唯一字体（每页资源字典
+各存一份，且同一字体常有"内嵌的 CIDFontType2 + 未内嵌的 Type0 包装"两条记录）。
+
+现在：
+
+- 页面尺寸按 `(width, height)` 聚合，相同时合并成一行并标出页数；页数 ≤ 20 时仍附逐页明细
+- 字体按归一化名合并（去子集前缀、解 PostScript `#XX` 转义、忽略分隔符），`embedded`
+  取任一为真，`count` 表示该字体被引用多少次
+- 另给 `fontRecords` 表示合并前的原始记录数，便于对照
+
+同一份 IEEE 标准的输出从 40KB+ 降到 **约 2.2KB**，信息反而更完整。
 
 ## 为什么需要自研渲染器
 

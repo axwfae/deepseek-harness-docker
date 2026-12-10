@@ -63,6 +63,18 @@ const pdfInfoTool = {
       properties: {
         path: { type: "string" },
         pageCount: { type: "integer" },
+        pageSizes: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              width: { type: "number" },
+              height: { type: "number" },
+              count: { type: "integer" },
+              pages: { type: "array", items: { type: "integer" } }
+            }
+          }
+        },
         pages: {
           type: "array",
           items: {
@@ -83,24 +95,46 @@ const pdfInfoTool = {
               name: { type: "string" },
               subtype: { type: "string" },
               encoding: { type: "string" },
-              embedded: { type: "boolean" }
+              embedded: { type: "boolean" },
+              count: { type: "integer" }
             }
           }
         },
+        fontRecords: { type: "integer" },
         error: { type: "string" }
       }
     },
     render: (_args, value) => {
       if (value.error) return text('error: ' + value.error);
-      const lines = [
-        `path: ${value.path}`,
-        `pages: ${value.pageCount}`,
-        ...(value.pages || []).map(p => `  page ${p.num}: ${p.width} x ${p.height} pt`),
-        `metadata: ${Object.entries(value.metadata || {}).filter(([, v]) => v !== null && v !== undefined).map(([k, v]) => `${k}=${v}`).join(', ') || '(none)'}`,
-        `fonts:`
-      ];
-      for (const f of value.fonts || []) {
-        lines.push(`  ${f.name} (${f.subtype}${f.encoding !== '?' ? ', ' + f.encoding : ''}) embedded=${f.embedded}`);
+      const lines = [`path: ${value.path}`, `pages: ${value.pageCount}`];
+
+      // 页面尺寸：相同尺寸只报一次
+      const sizes = value.pageSizes || [];
+      if (sizes.length === 1) {
+        const s = sizes[0];
+        lines.push(`  size: ${s.width} x ${s.height} pt (all ${s.count} pages)`);
+      } else {
+        for (const s of sizes) lines.push(`  size: ${s.width} x ${s.height} pt x ${s.count} page(s)`);
+      }
+      // 小文档仍列逐页明细，大文档只给聚合
+      if (Array.isArray(value.pages) && value.pageCount <= 20) {
+        for (const p of value.pages) lines.push(`  page ${p.num}: ${p.width} x ${p.height} pt`);
+      }
+
+      const meta = Object.entries(value.metadata || {})
+        .filter(([, v]) => v !== null && v !== undefined)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(', ');
+      lines.push(`metadata: ${meta || '(none)'}`);
+
+      // 字体：已按归一化名去重，括号里标原始记录数
+      const fonts = value.fonts || [];
+      const raw = value.fontRecords;
+      lines.push(`fonts: ${fonts.length} unique${typeof raw === 'number' && raw !== fonts.length ? ` (${raw} raw records)` : ''}`);
+      for (const f of fonts) {
+        const enc = f.encoding && f.encoding !== '?' ? `, ${f.encoding}` : '';
+        const dup = f.count > 1 ? ` x${f.count}` : '';
+        lines.push(`  ${f.name} (${f.subtype}${enc}) embedded=${f.embedded}${dup}`);
       }
       return text(lines.join('\n'));
     }

@@ -576,17 +576,56 @@ export async function pdfInfo(file) {
   const pdf = parsePdfObjects(buf);
   const doc = await loadDoc(buf);
   try {
-    const pages = [];
+    // 页面尺寸聚合：同一尺寸只报一次。原实现逐页列出，172 页的 IEEE 标准
+    // 会输出 172 行完全相同的 "612 x 735 pt"，既撑爆上下文又没有信息量。
+    const bySize = new Map();
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i);
       const vp = page.getViewport({ scale: 1 });
-      pages.push({ num: i, width: Math.round(vp.width * 100) / 100, height: Math.round(vp.height * 100) / 100 });
+      const width = Math.round(vp.width * 100) / 100;
+      const height = Math.round(vp.height * 100) / 100;
+      const key = `${width}x${height}`;
+      if (!bySize.has(key)) bySize.set(key, { width, height, count: 0, pages: [] });
+      const entry = bySize.get(key);
+      entry.count += 1;
+      if (entry.pages.length < 20) entry.pages.push(i); // 只保留前 20 个页码示例
     }
+    const pageSizes = [...bySize.values()];
+
     const meta = await doc.getMetadata();
     const info = meta.info || {};
+
+    // 字体去重：同一个字体对象在每页的资源字典里各存一份，直接列会得到
+    // 2038 条记录（IEEE 标准实测）而实际只有 45 个唯一字体。按归一化名合并，
+    // embedded 取任一为真（同一字体常有"内嵌的 CIDFontType2 + 未内嵌的 Type0 包装"
+    // 两条记录，后者不代表字体缺失）。
+    const rawFonts = scanFonts(pdf);
+    const merged = new Map();
+    for (const font of rawFonts) {
+      const key = normalizeFontName(font.name) || String(font.name || '?');
+      const current = merged.get(key);
+      if (current === undefined) {
+        merged.set(key, {
+          name: font.name,
+          subtype: font.subtype,
+          encoding: font.encoding,
+          embedded: font.embedded,
+          count: 1,
+        });
+      } else {
+        current.count += 1;
+        current.embedded = current.embedded || font.embedded;
+      }
+    }
+    const fonts = [...merged.values()];
+
     return {
       pageCount: doc.numPages,
-      pages,
+      pageSizes,
+      // 页数不多时仍给逐页明细，方便按页取；大文档只给聚合，避免输出爆炸
+      ...(doc.numPages <= 20
+        ? { pages: pageSizes.flatMap((s) => s.pages.map((num) => ({ num, width: s.width, height: s.height }))) }
+        : {}),
       metadata: {
         title: info.Title || null,
         author: info.Author || null,
@@ -596,7 +635,8 @@ export async function pdfInfo(file) {
         creationDate: info.CreationDate || null,
         modDate: info.ModDate || null
       },
-      fonts: scanFonts(pdf)
+      fonts,
+      fontRecords: rawFonts.length,
     };
   } finally {
     await doc.destroy();
