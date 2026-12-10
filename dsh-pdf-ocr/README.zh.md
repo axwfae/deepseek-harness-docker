@@ -210,6 +210,8 @@ pdf_ocr(path="/work/scan.pdf", pages=[1,2,3], dpi=300)
   这类文件请改用 `pdf_ocr`，但需要自备外部 OCR 服务。
 - sysfont 渲染器假设 `Type0` 的 CID 即 Unicode 码点（`UniGB-UCS2-H` 导出
   成立）；特殊 CID 字体回退 pdfjs。
+- **符号字体（Symbol / Wingdings / Dingbats）未内嵌不会触发 sysfont**——它们只用于
+  特殊符号，不应把整篇交给自研渲染器；sysfont 若画出整页空白，会自动回退 pdfjs。
 - 大文件整份读入内存解析。
 
 ## 许可证

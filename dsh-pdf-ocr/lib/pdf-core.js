@@ -42,7 +42,7 @@ const STDFONTS_DIR = path.join(PDFJS_ROOT, 'standard_fonts') + path.sep;
 
 const pdfjs = await import(PDFJS_URL);
 const canvasMod = await import('@napi-rs/canvas');
-const { createCanvas, GlobalFonts } = canvasMod;
+const { createCanvas, loadImage, GlobalFonts } = canvasMod;
 
 // ---------- 系统字体 ----------
 const FONT_FILES = [
@@ -534,6 +534,15 @@ async function loadDoc(buf) {
 // 它是普通可内嵌字体，误判会让真正的未内嵌 PDF 走错引擎。
 const BASE14_FAMILIES = new Set(['helvetica', 'times', 'courier', 'symbol', 'zapfdingbats']);
 
+// 符号字体（Symbol / Wingdings / Dingbats / MT Extra …）未内嵌是常态：
+// 它们只用于特殊符号，正文并不依赖它们。若因为这一类字体就把整篇判给
+// sysfont，会连带让正文也走自研渲染器（实测 OA PLCA 测试套件、beruto 论文
+// 因此渲染成整页空白、文本抽取返回 0 字）。
+const SYMBOL_FONT_RE = /symbol|wingding|webding|dingbat|marlett|mtextra/i;
+function isSymbolFont(font) {
+  return SYMBOL_FONT_RE.test(String(font?.name || ''));
+}
+
 // 字体名归一化: 去掉子集前缀(ABCDEF+)、解开 PostScript #XX 转义(#20 = 空格)、
 // 去掉分隔符并小写。Noto#20Sans#20SC#20Regular 与 NotoSansSC-Regular 归一后同名。
 function normalizeFontName(name) {
@@ -567,7 +576,7 @@ function needsSysfont(fonts) {
     if (f.embedded) embedded.add(key);
     else if (!pending.includes(key)) pending.push(key);
   }
-  return pending.some((key) => !embedded.has(key) && !isBase14Font({ name: key }));
+  return pending.some((key) => !embedded.has(key) && !isBase14Font({ name: key }) && !isSymbolFont({ name: key }));
 }
 
 // ---------- 对外功能 ----------
@@ -849,7 +858,13 @@ export async function extractText(file, { page = null, withPosition = false } = 
     } catch { /* 继续尝试自研 */ }
   }
   try {
-    return extractTextOwn(buf, page, withPosition);
+    const own = await extractTextOwn(buf, page, withPosition);
+    const gotOwn = (own.pages || []).some((p) => (p.text || '').trim().length > 0);
+    if (gotOwn) return own;
+    // 自研解码器"成功"但抽不到字，同样要回退 pdfjs 再试一次
+    const viaPdfjs = await extractTextPdfjs(buf, page, withPosition);
+    const gotText = (viaPdfjs.pages || []).some((p) => (p.text || '').trim().length > 0);
+    return gotText ? viaPdfjs : own;
   } catch (ownError) {
     if (!pdfjsFirst) {
       const viaPdfjs = await extractTextPdfjs(buf, page, withPosition);
@@ -1038,6 +1053,28 @@ function renderSysfont(buf, pageNum, scale) {
 }
 
 // 渲染入口: 自动选择引擎
+/**
+ * 判断渲染结果是否整页纯白。sysfont 引擎在 Linux 上画不出字形时不会抛错，
+ * 而是安静地输出一张空白图——这种"成功"比失败更危险，必须识别出来并换引擎重试。
+ */
+async function isBlankPng(png) {
+  try {
+    const img = await loadImage(png);
+    const w = Math.max(1, Math.min(img.width, 320));
+    const h = Math.max(1, Math.min(img.height, 320));
+    const canvas = createCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) return false;
+    }
+    return true;
+  } catch {
+    return false; // 检测失败就按"有内容"处理，不影响主流程
+  }
+}
+
 export async function renderPage(file, { page = 1, scale = 2, outDir = null, engine = 'auto' } = {}) {
   const buf = fs.readFileSync(file);
   const fonts = scanFonts(parsePdfObjects(buf));
@@ -1059,6 +1096,18 @@ export async function renderPage(file, { page = 1, scale = 2, outDir = null, eng
       throw primaryError;
     }
   }
+
+  // sysfont 输出空白图时回退 pdfjs：它不会抛错，只会安静地画不出来
+  if (useEngine === 'sysfont' && await isBlankPng(rendered.png)) {
+    try {
+      const fallback = await renderPdfjs(buf, page, scale);
+      if (!(await isBlankPng(fallback.png))) {
+        rendered = fallback;
+        useEngine = 'pdfjs';
+      }
+    } catch { /* pdfjs 也失败就保留原结果 */ }
+  }
+
   const { png, width, height } = rendered;
 
   const base = path.basename(file, path.extname(file));
