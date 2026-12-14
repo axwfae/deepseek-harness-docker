@@ -93,6 +93,12 @@ dsh web authentication required; reopen the URL printed by dsh web.
 因此不再依赖 launch token，也不受 `SameSite`／旧 cookie／主机名影响。
 读不到密钥（路径或权限问题）时才回退到原来的 launch token 流程。
 
+> **2026-12（DSH 0.3.0-rc.1）注意**：`@next` 已从 0.2.2 跳到 0.3.0-rc.1，其浏览器 cookie
+> 新增 `deviceKind`/`nonce`/`loginAt` 并引入登入台账——代理若每次请求都重新签发 cookie，
+> 会被上游当成全新登录反复登记，导致更新后无法登入。现行代理已改为签发**稳定 cookie**
+>（快取重用同一颗、nonce 由密钥恒定导出、被拒后自动换新）适配，细节见 LOGIN-FIX.md §0.5。
+> 急需恢复可先回退：`docker build --build-arg DSH_VERSION=0.2.2-rc.5 .`（admin 变体在管理台切回该版本）。
+
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
 | `DSH_CREDENTIALS_FILE` | 空 | 显式指定 `.credentials.yaml` 路径；不设则自动探测 `$DSH_HOME`、`~/.dsh`、`/home/node/.dsh`、`/root/.dsh` |

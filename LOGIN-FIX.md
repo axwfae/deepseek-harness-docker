@@ -85,6 +85,50 @@ docker logs dsh-harness 2>&1 | grep '簽名密鑰'
 | `自簽會話 cookie 被上游拒絕` | `DSH_COOKIE_MAX_AGE_DAYS` 大於 DSH `cookieMaxAgeDays`，或密鑰不屬於該 DSH（多個 DSH_HOME） |
 | 仍見 `自動登入失敗 … 重送仍 401` | 密鑰不可用且日誌 token 也是舊的；先解決密鑰 |
 
+### 0.5 2026-12 追加：DSH 0.3.0-rc.1（`@next` 跳版）後無法登入
+
+觸發點：Dockerfile 預設 `DSH_VERSION=next`，2026-12-12 起 `next` 由
+0.2.2 系列跳到 **0.3.0-rc.1**（`latest` 仍是 0.2.2-rc.5）。重建／更新鏡像後登入壞掉，
+與 §0.1 的舊 token 問題不同，根因在 0.3 的認證重構：
+
+| 項目 | 0.2.2-rc.5 | 0.3.0-rc.1 |
+|---|---|---|
+| 認證實作 | `dsh-client-connection` 內的 `browser-auth.ts` | 抽到 `@deepseek-ai/dsh-host-authentication-token`，經 `connection.authentication` 註冊 |
+| v1 cookie payload | `{version, authority, issuedAt, expiresAt}` | 新增 `deviceKind`、`nonce`（16 bytes）、`loginAt` |
+| cookie 驗證 | 純驗簽＋到期檢查（無副作用） | 驗簽後還要過登入台賬（login ledger）：以 nonce 導出的 fingerprint 查 `host-authentication-token/device-credentials-*` 記錄，未登記者當場登記並建立 Device／Peer |
+| 簽名密鑰記錄 | `client-connection/browser-session` | **不變**（key 與 `.credentials.yaml` 格式都沒改） |
+
+舊代理每個請求都以當下時間重新簽發 cookie（`issuedAt` 每次變），在 0.2.2 無害，
+但在 0.3 等於**每次請求都是一個全新登入**：fingerprint 每次不同 → 台賬每次寫入
+憑據庫、DeviceHub 每次新建裝置、每個請求新建 Peer。症狀是頁面載入後卡住／
+時好時壞、`.credentials.yaml` 被台賬寫爆，最終表現為「更新後無法登入」。
+
+修正（`proxy/upstream-token.js`，已實作）：
+
+1. **穩定 cookie**：同一 `(secret, authority)` 在有效期內重用快取的那一顆，
+   只在到期前 `min(1 天, 生命週期 1/10)` 才續期。
+2. **補齊 0.3 payload**：簽發時帶入 `deviceKind: 'browser'`、
+   `nonce`（由 secret 經 HMAC 導出 16 bytes，同 secret/authority 恆定 → fingerprint 恆定）、
+   `loginAt`。0.2.2 的 `decodeCookie` 只取舊四個欄位，多餘欄位被忽略，向後相容。
+3. **被拒作廢**：自簽 cookie 被上游拒絕（例如裝置在 DSH UI 登出，台賬已撤銷該 nonce）時，
+   `invalidateSessionCookies()` 升 generation 換新 nonce，下一個請求重新簽發，不再死循環。
+
+立即恢復（不想等新鏡像時）：
+
+```sh
+# 回退到 latest 的 0.2.2-rc.5 重建（admin 變體可在管理台切回 0.2.2-rc.5）
+docker build --build-arg DSH_VERSION=0.2.2-rc.5 -t smanx/deepseek-harness:stable .
+```
+
+注意事項：
+
+- **不要刪整個 `.credentials.yaml`**：裡面還有其他憑據記錄；台賬的 journal 記錄
+  （`host-authentication-token/device-credentials-*`）會隨新 cookie 的寫入逐步清理過期項。
+- 0.3 要求 **Node `^24.22.3 || >=26.13.1`**；`node:24-slim` 現行浮動 tag 已滿足，
+  若使用者釘了舊 digest，請在容器內 `node --version` 確認。
+- launch token 回退路徑（讀日誌）不受此版影響，但根路徑攔截條件改為「`/` 且帶 `token`」，
+  無 cookie 時的 401 由 fallback seat 的 auth 產生；代理的狀態碼判斷（401 才回退）不變。
+
 ---
 
 ## 1. 問題現象
@@ -285,7 +329,7 @@ docker logs -f dsh-harness | grep upstream-token                   # 應見「�
 ## 8. 已知限制
 
 - 依賴「從日誌抓 token」仍是 screen-scraping：日誌被截斷、輪替、或格式改變時會失效（會自動重試並記錄日誌）。**自 2026-11-11 起這只是回退路徑**，預設改用 §0 的自簽 cookie（讀 `.credentials.yaml` 的簽名密鑰）。
-- 自簽 cookie 依賴上游的 cookie 格式（`v1.<body>.<hmac>`、名稱 `dsh-auth-<sha256(authority)>`）；DSH 改版時需同步。已核對 0.1.7、0.2.0、0.2.1、0.2.2 格式一致。
+- 自簽 cookie 依賴上游的 cookie 格式（`v1.<body>.<hmac>`、名稱 `dsh-auth-<sha256(authority)>`）；DSH 改版時需同步。已核對 0.1.7、0.2.0、0.2.1、0.2.2 格式一致；0.3.0-rc.1 新增 `deviceKind`/`nonce`/`loginAt` 並引入登入台賬（見 §0.5），代理已改為簽穩定 cookie 適配。
 - 自簽 cookie 的 authority 綁定代理轉發的 Host（`127.0.0.1:<DSH_PORT>`），因此代理不能再對 DSH 使用不同的 Host 改寫方式。
 - 所有完成交換的瀏覽器共用同一組 Host API 權限；人員隔離請靠 Basic Auth／SSO／VPN，並限制 3080 的來源。
 - `SameSite=Lax` 是代理層改寫，不是上游修正；上游仍硬編碼 `Strict`（`browser-auth.ts`）。
