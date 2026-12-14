@@ -39,6 +39,11 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
+// 代理工具自身版本（单一来源：proxy/package.json，发版时与 manager/package.json 同步递增）。
+// 仅用于启动日志显示，方便用 docker logs 核对运行的是否为最新版工具。
+let TOOL_VERSION = 'unknown';
+try { TOOL_VERSION = require('./package.json').version || 'unknown'; } catch {}
+
 const LOG_FILE = process.env.DSH_WEB_LOG || '/app/.dsh-web.log';
 const TOKEN_FILE_AUTO = process.env.DSH_TOKEN_FILE_AUTO || '/app/.dsh-launch-token';
 // 官方 DSH 的 launch token 透過首頁 URL 上的 ?token= 傳入，不接受請求頭。
@@ -628,6 +633,13 @@ async function serveIndex(req, res, ctx) {
 
   if (!token) {
     console.log('[upstream-token] 未取得 launch token，透傳上游 401');
+    if (session.length) {
+      // 自簽與 token 兩路同時被拒，多半不是憑證本身而是上游認證插件沒起來：
+      // DSH 0.3 若日誌出現 `authentication-token … FileLockError … .credentials.yaml.lock`
+      // / `did not activate`，是數據卷裡的殘留寫鎖（容器重建後 PID 复用使上游拒絕接管）。
+      // 停容器後刪除該 .lock（勿刪整個 .credentials.yaml），再重啟；新版 entrypoint/manager 啟動時自動清理。
+      console.log('[upstream-token] 提示：若容器日誌有 authentication-token FileLockError / did not activate，請停容器刪除 $DSH_HOME/.credentials.yaml.lock 殘留鎖後重啟（勿刪整個 .credentials.yaml）');
+    }
     return sendRaw(first, res, transformHtml, secure);
   }
 
@@ -661,4 +673,5 @@ async function serveIndex(req, res, ctx) {
 module.exports = {
   serveIndex, ensureToken, invalidateToken, injectIntoHead, detectDshVersion,
   applyUpstreamAuth, sessionCookies, extractSecret, invalidateSessionCookies,
+  TOOL_VERSION,
 };

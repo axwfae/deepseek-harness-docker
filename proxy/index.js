@@ -1,7 +1,7 @@
 const http = require('http');
 const httpProxy = require('http-proxy');
 const crypto = require('crypto');
-const { serveIndex, injectIntoHead, applyUpstreamAuth } = require('./upstream-token.js');
+const { serveIndex, injectIntoHead, applyUpstreamAuth, TOOL_VERSION, detectDshVersion } = require('./upstream-token.js');
 const { attachBodyTransform } = require('./compression.js');
 
 // 源端口（DSH 监听端口，默认 3079）与代理端口（代理对外监听端口，默认 3080）。
@@ -175,5 +175,6 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 server.listen(LISTEN_PORT, '0.0.0.0', () => {
+  console.log(`[proxy] 代理工具版本：v${TOOL_VERSION}（DSH 版本：${detectDshVersion() || '未知'}）`);
   console.log(`代理已启动，监听 0.0.0.0:${LISTEN_PORT}，转发到 ${TARGET_ORIGIN}${AUTH_USER && AUTH_PASS ? '（Basic Auth 已启用）' : '（未启用认证）'}`);
 });

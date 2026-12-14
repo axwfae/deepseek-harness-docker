@@ -98,6 +98,10 @@ dsh web authentication required; reopen the URL printed by dsh web.
 > 会被上游当成全新登录反复登记，导致更新后无法登入。现行代理已改为签发**稳定 cookie**
 >（快取重用同一颗、nonce 由密钥恒定导出、被拒后自动换新）适配，细节见 LOGIN-FIX.md §0.5。
 > 急需恢复可先回退：`docker build --build-arg DSH_VERSION=0.2.2-rc.5 .`（admin 变体在管理台切回该版本）。
+>
+> **核对运行版本**：启动日志开头会打印 `[proxy] 代理工具版本：v<版本>（DSH 版本：<版本>）`
+>（admin 变体为 `[manager] 代理工具版本：v<版本>`），`docker logs <容器>` 即可确认是否为最新版；
+>工具版本以 `proxy/package.json` 为单一来源（发版时与 `manager/package.json` 同步递增）。
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|

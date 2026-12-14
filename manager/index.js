@@ -13,11 +13,12 @@
 //   - DSH 自身配置/会话仍在 ~/.dsh（建议挂载 dsh-data:/root/.dsh）。
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const httpProxy = require('http-proxy');
 const crypto = require('crypto');
-const { serveIndex, injectIntoHead, applyUpstreamAuth } = require('../proxy/upstream-token.js');
+const { serveIndex, injectIntoHead, applyUpstreamAuth, TOOL_VERSION } = require('../proxy/upstream-token.js');
 const { attachBodyTransform } = require('../proxy/compression.js');
 
 // ── 端口与环境 ────────────────────────────────────────────────
@@ -92,10 +93,30 @@ function actualVersion() {
 let dshProc = null;
 let dshReady = false;
 
+// 清除残留的凭据写锁：DSH 0.3 起插件激活要写 .credentials.yaml 并经
+// atomic-write 文件锁串行化，旧实例被强杀时锁残留在数据卷；容器内 PID
+// 复用会让上游接管逻辑误判持有者存活而拒绝接管，插件整体起不来。
+// 这里只在没有受管 DSH 进程时（dshProc == null）调用，残留锁必属已死实例。
+function cleanStaleCredentialsLock() {
+  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+  const lock = path.join(home, '.credentials.yaml.lock');
+  try {
+    const pid = fs.readFileSync(lock, 'utf8').trim();
+    console.log(`[manager] 清除残留凭据写锁 ${lock} (记录 pid: ${pid || '?'})`);
+  } catch { return; }
+  try { fs.rmSync(lock, { force: true }); } catch (e) { console.error('[manager] 清除凭据写锁失败:', e.message); }
+  try {
+    for (const name of fs.readdirSync(home)) {
+      if (name.startsWith('.credentials.yaml.lock.takeover-')) fs.rmSync(path.join(home, name), { force: true });
+    }
+  } catch {}
+}
+
 function bootDsh() {
   return new Promise(resolve => {
     if (dshProc) return resolve({ ok: true });
     if (!isDshInstalled()) return resolve({ ok: false, reason: '未安装 DSH' });
+    cleanStaleCredentialsLock();
     dshReady = false;
     const env = {
       ...process.env,
@@ -487,6 +508,7 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 server.listen(LISTEN_PORT, '0.0.0.0', () => {
+  console.log(`[manager] 代理工具版本：v${TOOL_VERSION}`);
   console.log(`[manager] 管理服务已启动，监听 0.0.0.0:${LISTEN_PORT}`);
   console.log(`[manager] 管理员页面: http://<host>:${LISTEN_PORT}/__admin/（未安装 DSH 时访问 / 会自动跳转）`);
   console.log(`[manager] npm 源: 默认 ${DEFAULT_REGISTRY}${state.registry ? `，页面已配置 ${state.registry}` : ''}`);

@@ -22,6 +22,25 @@ fi
 DSH_PORT="${DSH_PORT:-3079}"
 PROXY_PORT="${PROXY_PORT:-3080}"
 
+# ── 0. 清除残留的凭据写锁（DSH 0.3 起）──────────────────────────────
+# DSH 0.3 的 authentication-token / remote-connection 插件激活时都要写
+# $DSH_HOME/.credentials.yaml，经 @deepseek-ai/dsh-atomic-write 的文件锁
+# 串行化（wx 创建的 `.credentials.yaml.lock`，内容为持有者 PID）。
+# 若旧 DSH 被强杀（docker rm -f / SIGKILL）时正持锁，锁文件残留在数据卷里；
+# 容器重建后新 DSH 的 PID 很可能与旧锁记录相同（如都是 pid 5），上游的
+# 接管逻辑会认为「持有者还活着」而拒绝接管（其文档明说这种 PID 复用须由
+# 运维删除，跨 PID 命名空间共享文件亦不受支持），插件激活 30 秒超时后
+# 整体不启动 → 所有请求 401，且重启多少次都一样。
+# 本脚本在拉起本容器首个 DSH 之前执行，此时不可能有本容器启动的 DSH
+# 在持锁，残留锁必属上一实例，安全清除（含 takeover claim 残留）。
+DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
+CREDS_LOCK="$DSH_HOME_DIR/.credentials.yaml.lock"
+if [ -f "$CREDS_LOCK" ]; then
+  LOCK_PID="$(cat "$CREDS_LOCK" 2>/dev/null || true)"
+  echo "[dsh] 清除残留凭据写锁 $CREDS_LOCK (记录 pid: ${LOCK_PID:-?})"
+  rm -f "$CREDS_LOCK" "$CREDS_LOCK".takeover-* 2>/dev/null || true
+fi
+
 # ── 1. 启动 DSH（默认监听 127.0.0.1:3080）────────────────────────────
 # DSH 输出需同时落盘到 /app/.dsh-web.log：代理的 upstream-token.js 在无法读取
 # 签名密钥时，靠读该文件打捞 launch token（回退路径）。用重定向直写文件
@@ -65,6 +84,8 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 # ── 4. 启动代理（前台运行，保持容器存活）──────────────────────────
+PROXY_TOOL_VERSION="$(node -p "try{require('/app/proxy/package.json').version}catch(e){'unknown'}" 2>/dev/null || echo unknown)"
+echo "[proxy] 代理工具版本：v$PROXY_TOOL_VERSION"
 echo "[proxy] 启动代理：0.0.0.0:$PROXY_PORT -> 127.0.0.1:$DSH_PORT"
 cd /app/proxy
 exec node index.js

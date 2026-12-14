@@ -129,6 +129,46 @@ docker build --build-arg DSH_VERSION=0.2.2-rc.5 -t smanx/deepseek-harness:stable
 - launch token 回退路徑（讀日誌）不受此版影響，但根路徑攔截條件改為「`/` 且帶 `token`」，
   無 cookie 時的 401 由 fallback seat 的 auth 產生；代理的狀態碼判斷（401 才回退）不變。
 
+#### 0.5.1 `FileLockError: .credentials.yaml.lock`（插件根本沒起來）
+
+實測症狀（2026-12，0.3.0-rc.1）：代理日誌持續「自簽會話 cookie 被上游拒絕」＋
+「未取得 launch token」，DSH 日誌則是：
+
+```
+dsh: warning: 2 entries did not activate
+authentication-token (@deepseek-ai/dsh-host-authentication-token): FileLockError: atomic-write: timed out waiting for the writer lock at /home/node/.dsh/.credentials.yaml.lock
+remote-connection (@deepseek-ai/dsh-client-remote-connection): FileLockError: … (.credentials.yaml.lock)
+```
+
+判定：不是 cookie 格式問題，而是**認證插件在激活時就死了**——它讀寫簽名密鑰的
+`modifyRecord` 要拿 `.credentials.yaml.lock`（`@deepseek-ai/dsh-atomic-write` 的
+`<pid>\n` 文件鎖，credentials-local 等待上限 30 秒），超時即整個插件不激活，
+自簽 cookie 與 launch token 交換都無人處理，必然全 401。
+
+為何刪 `.credentials.yaml` 也沒用：鎖是獨立的 `.credentials.yaml.lock` 檔，
+且殘留在持久卷裡。舊 DSH 被強殺（`docker rm -f`）時正持鎖 → 容器重建後新 DSH 的
+PID 很可能與舊鎖記錄相同（同為 pid 5），上游接管邏輯判定「持有者還活著」而拒接管
+（atomic-write 文檔明說：PID 被活進程复用時「由運維刪除」、跨 PID 命名空間不受支持），
+於是每重啟必再現。
+
+處理：
+
+```sh
+# 立即處理：停容器 → 只刪鎖（勿刪整個 .credentials.yaml）→ 重啟
+docker stop dsh-harness
+docker inspect dsh-harness --format '{{range .Mounts}}{{.Name}} {{.Destination}}{{"\n"}}{{end}}'  # 確認卷名/綁定路徑
+docker run --rm -v <卷名>:/dsh-home node:24-slim rm -f /dsh-home/.credentials.yaml.lock /dsh-home/.credentials.yaml.lock.takeover-*
+docker start dsh-harness
+```
+
+新版 `entrypoint.sh`（非 admin）與 `manager/index.js:bootDsh` 已在拉起 DSH 之前
+自動清除此殘留鎖（此時本容器尚無受管 DSH 在持鎖，必屬上一实例）。仍須留意：
+
+- 若同一容器內 `ps` 發現兩個 `dsh web`、或同一數據卷被兩個容器共用，也是同樣症狀，
+  且屬上游不支持的部署（跨命名空間鎖），請收斂為單容器單卷。
+- 整個刪掉 `.credentials.yaml` 會連裡面其他已保存憑據一併遺失（簽名密鑰會重新生成、
+  所有 session 失效，代理會自動重登）；只刪 `.lock` 即可保住其餘記錄。
+
 ---
 
 ## 1. 問題現象
