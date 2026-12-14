@@ -60,12 +60,17 @@ const MAX_TAIL_BYTES = 512 * 1024;
 const SCAN_MIN_INTERVAL = 1000;
 
 // ── 代理自簽會話 cookie（主要登入路徑，不再依賴 launch token）──────────
-// DSH 的 cookie 格式（packages/client/connection/src/browser-auth.ts）：
+// DSH 的 cookie 格式（0.2.2 在 packages/client/connection/src/browser-auth.ts；
+// 0.3.0-rc.1 起移到 @deepseek-ai/dsh-host-authentication-token 的 browser-auth.ts）：
 //   name  = "dsh-auth-" + base64url(sha256(authority))
 //   value = "v1." + base64url(JSON{version,authority,issuedAt,expiresAt})
 //           + "." + base64url(HMAC-SHA256(secret, body))
+// 0.3 的 v1 payload 另含 deviceKind/nonce/loginAt，且身分由 nonce 導出的
+// fingerprint 經登入台賬（login store）認可——代理必須重用同一顆已簽 cookie，
+// 不可每次請求重簽，細節見 signSessionCookie。
 // secret 保存在 $DSH_HOME/.credentials.yaml 的 client-connection/browser-session
-// 記錄（kind: grant, payload: {version: 1, secret: <base64url 32 bytes>}）。
+// 記錄（kind: grant, payload: {version: 1, secret: <base64url 32 bytes>}），
+// 0.3 未改此記錄鍵（AUTH_RECORD_KEY 相同）、credentials-local 格式亦無變化。
 const COOKIE_PREFIX = 'dsh-auth-';
 const COOKIE_PAYLOAD_VERSION = 1;
 const CREDENTIALS_FILE = process.env.DSH_CREDENTIALS_FILE || '';
@@ -289,24 +294,72 @@ function readSecrets() {
 
 // 由密鑰簽出一個 v1 會話 cookie；authority 必須與上游看到的 Host 完全一致
 // （代理以 changeOrigin 轉發，因此固定是 127.0.0.1:<DSH_PORT>）。
+//
+// 2026-12 起（DSH 0.3.0-rc.1）上游認證改由 @deepseek-ai/dsh-host-authentication-token
+// 承擔，v1 payload 新增 deviceKind/nonce/loginAt，且 cookie 身份由 nonce 導出的
+// fingerprint 決定：ledger.admit 會為每個新 fingerprint 在憑據庫登記一筆並建立
+// 新的 Device/Peer。舊代理每次請求都用 Date.now() 重新簽發（issuedAt 每次變），
+// 等同於每次請求都是一個全新登入：憑據文件被每請求寫入、裝置清單無限增長，
+// 最終表現為頁面載入後卡住或登入失敗（0.2.2 的 isAuthenticated 是純驗簽、
+// 無台賬寫入，所以當時無此問題）。
+//
+// 因此這裡必須簽「穩定」cookie：
+//   - 同一 (secret, authority) 在有效期內重用同一顆（快取，續期窗口前才換新）；
+//   - payload 補齊 0.3 欄位 deviceKind/nonce/loginAt（0.2.2 的 decodeCookie
+//     只取 version/authority/issuedAt/expiresAt，多餘欄位會被忽略，向後相容）；
+//   - nonce 由 secret 以 HMAC 導出（16 bytes，不可見於 cookie 外的可推測材料），
+//     同 secret/authority 恆定 → fingerprint 恆定；被上游拒絕（例如該裝置在
+//     DSH UI 被登出/撤銷）時由 invalidateSessionCookies() 升 generation 換新 nonce。
+const sessionCookieCache = new Map(); // `${secretB64}|${authority}` -> cookie
+let sessionCookieGeneration = 0;
+
+function deriveCookieNonce(secret, authority) {
+  return base64Url(crypto.createHmac('sha256', secret)
+    .update(`dsh-proxy/browser-session-nonce\0${sessionCookieGeneration}\0${authority}`)
+    .digest()
+    .subarray(0, 16));
+}
+
+// 作廢已簽出的會話 cookie：自簽 cookie 被上游拒絕時呼叫，
+// 下一個請求會以新 generation（新 nonce/issuedAt）重新簽發。
+function invalidateSessionCookies() {
+  sessionCookieCache.clear();
+  sessionCookieGeneration += 1;
+}
+
 function signSessionCookie(authority, secretB64) {
   const secret = Buffer.from(secretB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
   if (secret.length !== 32) return null;
-  const issuedAt = Date.now();
-  const expiresAt = issuedAt + SESSION_MAX_AGE_DAYS * DAY_MS;
+  const cacheKey = `${secretB64}|${authority}`;
+  const now = Date.now();
+  const lifetimeMs = SESSION_MAX_AGE_DAYS * DAY_MS;
+  // 續期窗口：到期前 min(1 天, 生命週期的 1/10) 才換新，避免每次請求都是新身份。
+  const renewMarginMs = Math.min(DAY_MS, Math.floor(lifetimeMs / 10));
+  const cached = sessionCookieCache.get(cacheKey);
+  if (cached && cached.issuedAt <= now && cached.expiresAt - now > renewMarginMs) {
+    return cached;
+  }
+  const issuedAt = now;
+  const expiresAt = issuedAt + lifetimeMs;
   const body = base64Url(Buffer.from(JSON.stringify({
     version: COOKIE_PAYLOAD_VERSION,
+    deviceKind: 'browser',
+    nonce: deriveCookieNonce(secret, authority),
+    loginAt: issuedAt,
     authority,
     issuedAt,
     expiresAt,
   }), 'utf8'));
   const signature = base64Url(crypto.createHmac('sha256', secret).update(body).digest());
-  return {
+  const cookie = {
     name: COOKIE_PREFIX + base64Url(crypto.createHash('sha256').update(authority).digest()),
     value: `v${COOKIE_PAYLOAD_VERSION}.${body}.${signature}`,
+    issuedAt,
     expiresAt,
     maxAge: SESSION_MAX_AGE_DAYS * 24 * 60 * 60,
   };
+  sessionCookieCache.set(cacheKey, cookie);
+  return cookie;
 }
 
 // 目前可用的所有會話 cookie（不同 DSH_HOME 可能各有一把密鑰）。
@@ -541,7 +594,10 @@ async function serveIndex(req, res, ctx) {
   }
 
   if (session.length) {
-    console.log(`[upstream-token] 自簽會話 cookie 被上游拒絕（${url.pathname}），回退 launch token`);
+    console.log(`[upstream-token] 自簽會話 cookie 被上游拒絕（${url.pathname}），作廢快取並回退 launch token`);
+    // 0.3 的登入台賬可能已撤銷這個 nonce（裝置登出）——不換新 nonce 的話，
+    // 後續每個請求都會繼續帶著同一顆已撤銷 cookie 被拒。作廢後下個請求重新簽發。
+    invalidateSessionCookies();
   }
 
   const token = ensureToken();
@@ -604,5 +660,5 @@ async function serveIndex(req, res, ctx) {
 
 module.exports = {
   serveIndex, ensureToken, invalidateToken, injectIntoHead, detectDshVersion,
-  applyUpstreamAuth, sessionCookies, extractSecret,
+  applyUpstreamAuth, sessionCookies, extractSecret, invalidateSessionCookies,
 };
