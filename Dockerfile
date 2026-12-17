@@ -18,14 +18,27 @@ ARG DEV_TOOLS=devtools
 # CI 会按触发的上游 Release 传入精确版本，例如 --build-arg DSH_VERSION=0.2.2-rc.1，
 # 保证镜像里的 DSH 版本与镜像 tag 严格一致；本地构建不传则维持原来的 @next 行为。
 ARG DSH_VERSION=next
+
+# apt 与 npm 拆成两条 RUN：合成一条时 buildkit 只会回报「整个 RUN exit code 1」，
+# 分不清是 apt 还是 npm 挂的。cmake 只给 koffi 的源码回退路径用（正常走 npm
+# 预编译包用不到），且只存在于 builder 阶段，不会进入运行镜像。
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 make g++ cmake \
+    && rm -rf /var/lib/apt/lists/*
+
+# --allow-scripts=...：这 4 个是 @deepseek-ai/dsh 依赖树里唯一带 install 脚本的包。
+# npm 11 默认仍会执行这些脚本（只是告警），npm 12 起默认阻止；显式列出后两种版本
+# 行为一致，node-pty / koffi 的安装脚本一定跑到。
 RUN : "${DSH_VERSION:=next}" \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends python3 make g++ \
-    && rm -rf /var/lib/apt/lists/* \
+    && node -v && npm -v \
     && if [ "$DEV_TOOLS" = "admin" ]; then \
-         npm install -g --prefix /opt/dsh --no-audit --no-fund @deepseek-ai/dsh@"$DSH_VERSION"; \
+         npm install -g --prefix /opt/dsh --no-audit --no-fund \
+           --allow-scripts=node-pty,koffi,protobufjs,@deepseek-ai/dsh-subprocess-local \
+           @deepseek-ai/dsh@"$DSH_VERSION"; \
        else \
-         npm install -g --no-audit --no-fund @deepseek-ai/dsh@"$DSH_VERSION"; \
+         npm install -g --no-audit --no-fund \
+           --allow-scripts=node-pty,koffi,protobufjs,@deepseek-ai/dsh-subprocess-local \
+           @deepseek-ai/dsh@"$DSH_VERSION"; \
        fi \
     && mkdir -p /opt/dsh
 
@@ -169,4 +182,3 @@ USER node
 
 
 ENTRYPOINT ["/app/entrypoint.sh"]
-
