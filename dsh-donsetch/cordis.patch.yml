@@ -1,0 +1,17 @@
+# DonSeTch bundle patch: mounts this package as a plugin row named
+# "donsetch" in any profile that lists this bundle. Defaults live in
+# src/index.ts; override individual keys here or in the profile's own
+# cordis.patch.yml (later layers win).
+- insert:
+    - id: donsetch
+      name: '@dsh-external/donsetch'
+      config:
+        toolPrefix: donsetch
+
+# Route the harness's native web_search through DonSeTch (donsetch-dsh#4).
+# A patch replaces the entire web config. Preserve the harness's HTTP
+# fetch provider so profiles with multiple providers remain unambiguous.
+- id: web
+  config:
+    searchProvider: donsetch
+    fetchProvider: http
