@@ -126,7 +126,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-venv \
     7zip \
     sudo \
+    fontconfig \
  && rm -rf /var/lib/apt/lists/*
+
+COPY google_font/ /usr/local/share/fonts/google/
+
+RUN fc-cache -f
 
 # 建立非 root 使用者
 RUN id -u node >/dev/null 2>&1 || useradd -m -s /bin/bash node
