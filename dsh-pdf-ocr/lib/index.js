@@ -26,6 +26,8 @@ export const Config = Schema.object({
     .description('multipart 模式的上传字段名'),
   ocrTimeoutMs: Schema.natural().default(60000)
     .description('单页 OCR 请求超时（毫秒）'),
+  ocrCleanup: Schema.boolean().default(true)
+    .description('清洗 OCR 输出中的 <|...|> 特殊 token 与 HTML 残片（DeepSeek-OCR 等模型会产生）'),
 });
 
 /** 稳定 cordis 插件名。 */
@@ -281,7 +283,8 @@ const pdfOcrTool = {
       apiKey: { type: "string", description: "Bearer token; overrides DSH_PDF_OCR_KEY. Omit to use the environment." },
       lang: { type: "string", description: "Language hint passed to the service, default ch." },
       jsonField: { type: "string", description: "Field name that carries the base64 image in json mode, default image." },
-      prompt: { type: "string", description: "Instruction text for openai mode; a transcription-only prompt is used by default." }
+      prompt: { type: "string", description: "Instruction text for openai mode; a transcription-only prompt is used by default." },
+      cleanup: { type: "boolean", description: "Clean OCR artifacts such as <|box_start|> tokens and HTML fragments (default: true)." }
     },
     required: ["path"]
   },
@@ -327,7 +330,8 @@ const pdfOcrTool = {
             apiKey: args.apiKey,
             lang: args.lang,
             jsonField: args.jsonField,
-            prompt: args.prompt
+            prompt: args.prompt,
+            cleanup: args.cleanup
           }));
         } catch (pageError) {
           results.push({ page, text: '', ms: 0, error: String(pageError && pageError.message || pageError) });
@@ -483,6 +487,7 @@ function buildConfigRoute() {
       jsonField: info.jsonField,
       multipartField: info.multipartField,
       timeoutMs: info.timeoutMs,
+      cleanup: info.cleanup,
       configPath: ocrConfigPath(),
       savedKeys: Object.keys(file),
     };
@@ -562,8 +567,9 @@ function buildConfigRoute() {
           if (!Number.isFinite(timeoutMs) || timeoutMs < 1000) throw new Error('timeoutMs 至少 1000');
           patch.timeoutMs = timeoutMs;
         }
+        if (payload.cleanup !== undefined) patch.cleanup = payload.cleanup === true || payload.cleanup === 'true';
         if (payload.reset === true) {
-          writeOcrFile({ enabled: null, url: null, key: null, mode: null, model: null, lang: null, jsonField: null, field: null, timeoutMs: null });
+          writeOcrFile({ enabled: null, url: null, key: null, mode: null, model: null, lang: null, jsonField: null, field: null, timeoutMs: null, cleanup: null });
         } else if (Object.keys(patch).length === 0) {
           throw new Error('没有可保存的字段');
         } else {

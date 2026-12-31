@@ -1224,6 +1224,12 @@ function ocrSettings(overrides = {}) {
     field: String(pick(overrides.field, file.field, plug.ocrMultipartField, env.DSH_PDF_OCR_FIELD) ?? 'file'),
     jsonField: String(pick(overrides.jsonField, file.jsonField, plug.ocrJsonField, env.DSH_PDF_OCR_JSON_FIELD) ?? 'image'),
     timeoutMs: Number(pick(overrides.timeoutMs, file.timeoutMs, plug.ocrTimeoutMs, env.DSH_PDF_OCR_TIMEOUT_MS) ?? 60000) || 60000,
+    // 清洗 OCR 输出里的 <|...|> token 与 HTML 残片；默认开启，可用 config.json 的 cleanup=false 关闭
+    cleanup: (() => {
+      const v = pick(overrides.cleanup, file.cleanup, plug.ocrCleanup);
+      if (v === undefined) return true;
+      return v === true || v === 'true' || v === 1;
+    })(),
     prompt: String(pick(overrides.prompt) ?? OCR_DEFAULT_PROMPT),
   };
 }
@@ -1245,6 +1251,7 @@ export function ocrSettingsInfo() {
     jsonField: cfg.jsonField,
     multipartField: cfg.field,
     timeoutMs: cfg.timeoutMs,
+    cleanup: cfg.cleanup,
     savedKeys: Object.keys(file),
   };
 }
@@ -1279,6 +1286,24 @@ function ocrPickText(payload, depth = 0) {
     }
   }
   return '';
+}
+
+// DeepSeek-OCR 等带 grounding 的模型会在正文里夹带 <|box_start|> / <|ref_start|> /
+// <|md_start|> 这类特殊 token，以及 </p> <br> 之类的 HTML 残片，还有 prompt 模板残留的
+// 开头 } / >。这里做一层保守清洗：只删明确的 token 与标签，不改动正文。
+function cleanOcrText(input) {
+  let s = String(input ?? '');
+  if (!s) return '';
+  // 先删 box / ref 配对结构：它们夹带的是 grounding 的标签文字（如 "text"），不是正文
+  s = s.replace(/<\|box_start\|>[\s\S]*?<\|box_end\|>/g, '');
+  s = s.replace(/<\|ref_start\|>[\s\S]*?<\|ref_end\|>/g, '');
+  s = s.replace(/<\|ref\|>[\s\S]*?<\|<\/ref\|>/g, '');
+  s = s.replace(/<\|[^|>]*\|>/g, '');                    // 剩余特殊 token
+  s = s.replace(/<br\s*\/?>/gi, '\n');                    // 换行
+  s = s.replace(/<\/?(?:p|div|article|section|h[1-6]|ul|ol|li|tr|blockquote|pre|table)\b[^>]*>/gi, '\n');
+  s = s.replace(/<\/?(?:span|b|i|strong|em|code|td|th|thead|tbody|a|img)\b[^>]*>/gi, '');
+  while (/^["']?[}>]/.test(s)) s = s.replace(/^["']?[}>]\s*/, '');  // 开头模板残片
+  return s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /**
@@ -1364,7 +1389,7 @@ export async function ocrPage(file, opts = {}) {
     }
     return {
       page,
-      text: String(text || '').trim(),
+      text: cfg.cleanup ? cleanOcrText(text) : String(text || '').trim(),
       mode: cfg.mode,
       endpoint: cfg.endpoint,
       width: rendered.width,
