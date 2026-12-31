@@ -114,6 +114,7 @@ pdf_ocr_settings(action="clear")   # 清掉已保存的值
   "key": "your-token",
   "mode": "json",
   "lang": "ch",
+  "cleanup": true,
   "timeoutMs": 60000
 }
 ```
@@ -217,6 +218,15 @@ pdf_ocr(path="/work/scan.pdf", pages=[1,2,3], dpi=300)
 - 大文件整份读入内存解析。
 
 ## 更新记录
+
+### 0.6.4
+
+- 设置界面的 OCR 卡片新增「清洗 OCR 输出」开关（默认开启），并附说明：为什么加入、何时需要开启。
+- 后端配置路由与 `Config` 同步支持 `cleanup` 字段，保存后立即生效；`reset` 会把它恢复为默认开启。
+
+### 0.6.3
+
+- `pdf_ocr` 默认清洗 OCR 输出：删除 `<|box_start|>` / `<|ref_start|>` / `<|md_start|>` 等特殊 token、HTML 残片（`</p>`、`<br>` 等）以及 prompt 模板残留的开头 `}` / `>`；可用 `pdf_ocr` 的 `cleanup=false` 或配置文件 `"cleanup": false` 关闭。
 
 ### 0.6.2
 

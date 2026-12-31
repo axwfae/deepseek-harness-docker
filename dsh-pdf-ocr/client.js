@@ -41,6 +41,8 @@ window.__ModuleLoader__.load({
       jsonField: 'JSON 字段名',
       multipartField: '表单字段名',
       timeoutMs: '超时 (ms)',
+      cleanup: '清洗 OCR 输出',
+      cleanupHint: '为什么加：DeepSeek-OCR 等模型会在正文里夹带 <|box_start|>、<|ref_start|>、<|md_start|> 等标记，以及 <br>、</p> 之类的 HTML 残片，不清洗会直接混进识别结果；开启后自动删掉这些标记，只保留文字。\n何时需要开启：用 DeepSeek-OCR 或其他会输出 grounding 标记 / HTML 残片的模型时开启（默认开启）；若你的服务返回的 HTML / Markdown 结构需要原样保留，或要排查模型原始输出，再关闭。',
       save: '保存',
       reset: '恢复默认',
       testPath: '测试用 PDF 路径',
@@ -86,6 +88,7 @@ window.__ModuleLoader__.load({
         jsonField: String((snapshot && snapshot.jsonField) || 'image'),
         multipartField: String((snapshot && snapshot.multipartField) || 'file'),
         timeoutMs: Number((snapshot && snapshot.timeoutMs) || 60000),
+        cleanup: snapshot ? snapshot.cleanup !== false : true,
       }
     }
 
@@ -117,7 +120,7 @@ window.__ModuleLoader__.load({
         color: 'inherit',
         fontFamily: 'inherit',
       },
-      hint: { fontSize: 11, opacity: 0.55, marginTop: -4, marginLeft: 100 },
+      hint: { fontSize: 11, opacity: 0.55, marginTop: -4, marginLeft: 100, whiteSpace: 'pre-line' },
       actions: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
       button: {
         padding: '6px 12px',
@@ -213,6 +216,7 @@ window.__ModuleLoader__.load({
           jsonField: s.draft.jsonField,
           multipartField: s.draft.multipartField,
           timeoutMs: s.draft.timeoutMs,
+          cleanup: s.draft.cleanup,
         }
         api(body)
           .then(function (snapshot) { applySnapshot(snapshot, { notice: LABELS.saved }) })
@@ -356,6 +360,19 @@ window.__ModuleLoader__.load({
           disabled: disabled,
           onChange: function (e) { edit('timeoutMs', Number(e.target.value)) },
         }), null, 'timeoutMs'),
+        h(
+          'div',
+          { style: styles.row },
+          h('span', { style: styles.label }, LABELS.cleanup),
+          h('input', {
+            type: 'checkbox',
+            checked: !!s.draft.cleanup,
+            disabled: disabled,
+            onChange: function (e) { edit('cleanup', e.target.checked) },
+          }, null),
+          h('span', { style: { fontSize: 12, opacity: 0.7 } }, s.draft.cleanup ? '开启' : '关闭'),
+        ),
+        h('div', { style: styles.hint }, LABELS.cleanupHint),
         h(
           'div',
           { style: styles.actions },

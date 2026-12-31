@@ -82,6 +82,15 @@ pdf_render_page("D:/Downloads/SCH_SA-V11A.pdf", { page: 1, scale: 2 })
 
 ## Changelog
 
+### 0.6.4
+
+- The OCR settings card now has a "Clean OCR output" toggle (on by default), with a note explaining why it exists and when to enable it.
+- The config route and `Config` now persist the `cleanup` field; `reset` restores the default (on).
+
+### 0.6.3
+
+- `pdf_ocr` now cleans OCR output by default: strips `<|box_start|>` / `<|ref_start|>` / `<|md_start|>` tokens, HTML fragments (`</p>`, `<br>`, ...) and leftover leading `}` / `>` prompt artifacts. Disable with `cleanup=false` or `"cleanup": false` in the config file.
+
 ### 0.6.2
 
 - `pdf_ocr_settings` now accepts `enabled` (`action="set", enabled=true|false`), so OCR can be toggled without editing the config file by hand.
