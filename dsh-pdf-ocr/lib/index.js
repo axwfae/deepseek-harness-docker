@@ -348,13 +348,26 @@ const pdfOcrTool = {
   }
 };
 
+// ocrSettingsInfo() 在未配置时把 endpoint / apiKey 返回成 null，但本工具的 output schema
+// 声明它们为 string，直接透传会触发输出校验失败（"value.endpoint" must be a string）。
+// 在工具边界统一转成空串。
+function settingsResult(action, info) {
+  return {
+    action,
+    ...info,
+    endpoint: info.endpoint ?? '',
+    apiKey: info.apiKey ?? '',
+  };
+}
+
 const pdfOcrSettingsTool = {
   name: "pdf_ocr_settings",
-  description: "Show, change, clear or test the external OCR service used by pdf_ocr. Config persists to ~/.dsh/plugins-data/dsh-pdf-ocr/config.json and takes precedence over DSH_PDF_OCR_* environment variables. action=get shows the effective settings (API key masked); set writes url/key/mode/model/lang; clear removes saved values; test sends one real page to the service and returns recognized text. Triggers: configure OCR server, OCR 设置, 设置 OCR 服務器, test OCR.",
+  description: "Show, change, clear or test the external OCR service used by pdf_ocr. Config persists to ~/.dsh/plugins-data/dsh-pdf-ocr/config.json and takes precedence over DSH_PDF_OCR_* environment variables. action=get shows the effective settings (API key masked); set writes enabled/url/key/mode/model/lang; clear removes saved values; test sends one real page to the service and returns recognized text. Triggers: configure OCR server, OCR 设置, 设置 OCR 服務器, test OCR.",
   parameters: {
     type: "object",
     properties: {
       action: { type: "string", enum: ["get", "set", "clear", "test"], description: "get | set | clear | test." },
+      enabled: { type: "boolean", description: "Enable or disable the external OCR service (set)." },
       url: { type: "string", description: "OCR endpoint URL (set)." },
       key: { type: "string", description: "Bearer token (set). Pass empty string to remove." },
       mode: { type: "string", enum: ["json", "openai", "multipart"], description: "Protocol (set)." },
@@ -403,14 +416,14 @@ const pdfOcrSettingsTool = {
     const action = String(args.action || 'get').toLowerCase();
     try {
       if (action === 'get') {
-        return { action, ...ocrSettingsInfo() };
+        return settingsResult(action, ocrSettingsInfo());
       }
       if (action === 'clear') {
         writeOcrFile({
           url: null, key: null, mode: null, model: null, lang: null,
           jsonField: null, field: null, timeoutMs: null
         });
-        return { action, ...ocrSettingsInfo() };
+        return settingsResult(action, ocrSettingsInfo());
       }
       if (action === 'set') {
         const patch = {};
@@ -422,11 +435,12 @@ const pdfOcrSettingsTool = {
         if (args.jsonField !== undefined) patch.jsonField = args.jsonField.trim();
         if (args.multipartField !== undefined) patch.field = args.multipartField.trim();
         if (args.timeoutMs !== undefined) patch.timeoutMs = args.timeoutMs;
+        if (args.enabled !== undefined) patch.enabled = args.enabled === true;
         if (!Object.keys(patch).length) {
-          return { action, error: '没有可写入的字段：至少传 url / key / mode / model / lang 之一。' };
+          return { action, error: '没有可写入的字段：至少传 enabled / url / key / mode / model / lang 之一。' };
         }
         writeOcrFile(patch);
-        return { action, ...ocrSettingsInfo(), savedKeys: Object.keys(readOcrFile()) };
+        return settingsResult(action, { ...ocrSettingsInfo(), savedKeys: Object.keys(readOcrFile()) });
       }
       if (action === 'test') {
         if (!args.path) {
