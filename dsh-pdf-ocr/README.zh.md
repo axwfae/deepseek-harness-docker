@@ -99,6 +99,7 @@ pdf_render_page("D:/Downloads/SCH_SA-V11A.pdf", { page: 1, scale: 2 })
 
 ```text
 pdf_ocr_settings(action="set", url="http://192.168.1.50:8080/api/ocr", mode="json", key="...")
+pdf_ocr_settings(action="set", enabled=false)   # 关闭外部 OCR（pdf_ocr 会直接报错）
 pdf_ocr_settings(action="get")     # 看当前生效值（key 打码）
 pdf_ocr_settings(action="test", path="/work/scan.pdf", page=1)   # 真发一页验证
 pdf_ocr_settings(action="clear")   # 清掉已保存的值
@@ -108,6 +109,7 @@ pdf_ocr_settings(action="clear")   # 清掉已保存的值
 
 ```json
 {
+  "enabled": true,
   "url": "http://192.168.1.50:8080/api/ocr",
   "key": "your-token",
   "mode": "json",
@@ -213,6 +215,13 @@ pdf_ocr(path="/work/scan.pdf", pages=[1,2,3], dpi=300)
 - **符号字体（Symbol / Wingdings / Dingbats）未内嵌不会触发 sysfont**——它们只用于
   特殊符号，不应把整篇交给自研渲染器；sysfont 若画出整页空白，会自动回退 pdfjs。
 - 大文件整份读入内存解析。
+
+## 更新记录
+
+### 0.6.2
+
+- `pdf_ocr_settings` 新增 `enabled` 参数：`action="set", enabled=true|false` 可直接开关外部 OCR，无需再手改配置文件。
+- 修复未配置 OCR 服务时 `action="get"` 报 `returned invalid output: "value.endpoint" must be a string` 的问题：`endpoint` / `apiKey` 为空时统一返回空串，而不是 `null`。
 
 ## 许可证
 

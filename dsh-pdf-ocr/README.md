@@ -80,6 +80,13 @@ pdf_render_page("D:/Downloads/SCH_SA-V11A.pdf", { page: 1, scale: 2 })
   (true for `UniGB-UCS2-H` exports); exotic CID fonts fall back to pdfjs.
 - Large PDFs are parsed fully into memory.
 
+## Changelog
+
+### 0.6.2
+
+- `pdf_ocr_settings` now accepts `enabled` (`action="set", enabled=true|false`), so OCR can be toggled without editing the config file by hand.
+- Fixed `action="get"` failing output validation with `"value.endpoint" must be a string` when no OCR service is configured (`endpoint` / `apiKey` now come back as empty strings instead of `null`).
+
 ## License
 
 [MIT](LICENSE)
